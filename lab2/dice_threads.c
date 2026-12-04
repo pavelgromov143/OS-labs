@@ -4,7 +4,7 @@
 #include <unistd.h>
 #include <time.h>
 
-static const int TEXT_SIZE = 1 << 20;
+static const int TEXT_SIZE = 64;
 struct timespec start, end;
 
 typedef struct {
@@ -14,6 +14,7 @@ typedef struct {
     size_t beg;
     size_t end;
     size_t cnt;
+    size_t thread_id;
     unsigned int seed;
     pthread_mutex_t *print_mutex;
 } ThreadArgs;
@@ -38,14 +39,19 @@ static void *work(void *_args)
     }
 
     args->cnt = cnt;
+
+    pthread_mutex_lock(args->print_mutex);
+    printf("[thread %zu] beg=%zu end=%zu cnt=%zu\n",
+           args->thread_id, args->beg, args->end, cnt);
+    pthread_mutex_unlock(args->print_mutex);
+
     return NULL;
 }
 
 double get_working_time(struct timespec *start, struct timespec *end) {
     long seconds = end->tv_sec - start->tv_sec;
     long nanoseconds = end->tv_nsec - start->tv_nsec;
-    double res = seconds + nanoseconds * 1e-9;
-    return res;
+    return seconds + nanoseconds * 1e-9;
 }
 
 int main(int argc, char *argv[])
@@ -71,38 +77,24 @@ int main(int argc, char *argv[])
     }
 
     if (optind != argc - 1) {
-        perror("Error args");
+        fprintf(stderr, "Usage: %s [-t N] <input-file>\n", argv[0]);
         return EXIT_FAILURE;
     }
 
     FILE *f = fopen(argv[optind], "r");
     if (!f) {
-        perror("Error on opening file");
+        perror("fopen");
         return EXIT_FAILURE;
     }
 
-    char buf_k[TEXT_SIZE];
-    char buf_p1[TEXT_SIZE];
-    char buf_p2[TEXT_SIZE];
-    char buf_m[TEXT_SIZE];
+    char buf_k[TEXT_SIZE], buf_p1[TEXT_SIZE], buf_p2[TEXT_SIZE], buf_m[TEXT_SIZE];
 
-    if (!fgets(buf_k, sizeof(buf_k), f)) {
-        perror("fgets K");
-        fclose(f);
-        return EXIT_FAILURE;
-    }
-    if (!fgets(buf_p1, sizeof(buf_p1), f)) {
-        perror("fgets p1");
-        fclose(f);
-        return EXIT_FAILURE;
-    }
-    if (!fgets(buf_p2, sizeof(buf_p2), f)) {
-        perror("fgets p2");
-        fclose(f);
-        return EXIT_FAILURE;
-    }
-    if (!fgets(buf_m, sizeof(buf_m), f)) {
-        perror("fgets M");
+    if (!fgets(buf_k,  sizeof(buf_k),  f) ||
+        !fgets(buf_p1, sizeof(buf_p1), f) ||
+        !fgets(buf_p2, sizeof(buf_p2), f) ||
+        !fgets(buf_m,  sizeof(buf_m),  f))
+    {
+        perror("fgets");
         fclose(f);
         return EXIT_FAILURE;
     }
@@ -111,18 +103,18 @@ int main(int argc, char *argv[])
     int p1_base = atoi(buf_p1);
     int p2_base = atoi(buf_p2);
     int M       = atoi(buf_m);
+    fclose(f);
 
     size_t positions = M;
-
     if (n_threads > positions) {
         n_threads = positions;
     }
 
-    clock_gettime(CLOCK_MONOTONIC, &start);
-
     pthread_t *threads = malloc(n_threads * sizeof(pthread_t));
     ThreadArgs *thread_args = malloc(n_threads * sizeof(ThreadArgs));
     pthread_mutex_t print_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+    clock_gettime(CLOCK_MONOTONIC, &start);
 
     size_t div = positions / n_threads;
     size_t mod  = positions % n_threads;
@@ -137,6 +129,7 @@ int main(int argc, char *argv[])
             .beg = cur_pos,
             .end = cur_pos + shift,
             .cnt = 0,
+            .thread_id = i,
             .seed = time(NULL) ^ (i * 1000),
             .print_mutex = &print_mutex,
         };
@@ -158,6 +151,5 @@ int main(int argc, char *argv[])
 
     free(threads);
     free(thread_args);
-    fclose(f);
     return EXIT_SUCCESS;
 }
